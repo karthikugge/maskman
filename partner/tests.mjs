@@ -4,6 +4,9 @@ process.env.MASKMAN_TEST_DB=':memory:'
 delete process.env.MASKMAN_DATABASE_URL
 delete process.env.MASKMAN_TELEGRAM_OPT_IN
 delete process.env.MASKMAN_APPROVALS
+delete process.env.AMAZON_CLIENT_ID
+delete process.env.AMAZON_CLIENT_SECRET
+const {amazon,creators}=await import('./amazon.mjs')
 const e=await import('./engine.mjs')
 const {transact}=await import('./db.mjs')
 const urls=['https://www.amazon.in/dp/B000000001','https://www.flipkart.com/test/p/itm12345?pid=TEST00001','https://www.myntra.com/shirt/test/1234567/buy']
@@ -55,7 +58,7 @@ test('500-row batch and pagination',async()=>{
  assert.equal(new Set(rows.map(x=>x.id)).size,500)
  assert.equal((await e.dashboard(1)).links.length,50)
 })
-test('Amazon tagging, authorization and URL integrity',async()=>{
+test('Amazon API only, authorization and URL integrity',async t=>{
  const tag='test-only-21'
  const issued=urls[0]+'?tag='+tag+'&linkCode=abc'
  assert.equal(e.readTag(issued),tag)
@@ -64,12 +67,52 @@ test('Amazon tagging, authorization and URL integrity',async()=>{
  assert.equal(e.amazonDestination(e.identify(urls[0]),tag,issued),issued)
  await assert.rejects(e.batch({urls,mode:'amazon'}))
  await e.saveAccount({tag,confirm:'yes'})
+ await assert.rejects(e.batch({urls,mode:'amazon'}),/credentials required/)
+ await assert.rejects(e.batch({urls:[urls[0]],mode:'amazon',manual:issued}))
+ let returned=issued
+ t.mock.method(amazon,'resolve',async(ids,partnerTag)=>{
+  assert.equal(partnerTag,tag)
+  return new Map([[ids[0],returned]])
+ })
  const results=await e.batch({urls:[...urls,urls[0]],mode:'amazon'})
- assert.equal(results[0].destination,urls[0]+'?tag='+tag)
+ assert.equal(results[0].destination,issued)
+ returned=issued.replace(tag,'wrong-21')
+ assert.ok((await e.batch({urls:[urls[0]],mode:'amazon'}))[0].error)
+ await transact(q=>q('UPDATE mm_amazon_api SET verified=1'))
+ assert.equal((await e.dashboard(0,results[0].id)).links[0].destination,null)
+ returned=issued+'&th=1'
+ assert.equal((await e.batch({urls:[urls[0]],mode:'amazon'}))[0].destination,returned)
+ assert.equal((await e.dashboard(0,results[0].id)).links[0].active,true)
  assert.ok(results[1].error&&results[2].error)
  assert.equal(results[3].status,'Duplicate')
  await assert.rejects(e.batch({urls,mode:'amazon',channel:'Telegram'}))
  assert.equal((await e.dashboard(0,'B000000001')).links.length,2)
  await e.saveAccount({tag,confirm:'no'})
  await assert.rejects(e.batch({urls,mode:'amazon'}))
+})
+test('Creators API uses regional OAuth, batches distinct IDs and matches unordered partial results',async()=>{
+ const calls=[]
+ const request=async(url,opts)=>{
+  const body=JSON.parse(opts.body)
+  calls.push({url,body,headers:opts.headers})
+  if(url.endsWith('/token'))return Response.json({access_token:'fixture',expires_in:3600})
+  return Response.json({itemsResult:{items:body.itemIds.filter(id=>id!=='B000000005').reverse().map(asin=>({asin,detailPageURL:'https://www.amazon.in/dp/'+asin+'?tag=test-21&linkCode=ogi'}))}})
+ }
+ const api=creators({clientId:'fixture',secret:'fixture',request,interval:0})
+ const ids=Array.from({length:11},(_,i)=>'B'+String(i).padStart(9,'0'))
+ const map=await api.resolve([...ids,ids[0]],'test-21')
+ assert.equal(calls[0].url,'https://api.amazon.co.uk/auth/o2/token')
+ assert.equal(calls[0].body.scope,'creatorsapi::default')
+ assert.deepEqual(calls.slice(1).map(c=>c.body.itemIds.length),[10,1])
+ assert.equal(calls[1].url,'https://creatorsapi.amazon/catalog/v1/getItems')
+ assert.equal(calls[1].headers.Authorization,'Bearer fixture')
+ assert.equal(calls[1].headers['x-marketplace'],'www.amazon.in')
+ assert.equal(calls[1].body.partnerTag,'test-21')
+ assert.equal(map.size,10)
+ assert.equal(map.get(ids[0]),urls[0].replace('000001','000000')+'?tag=test-21&linkCode=ogi')
+ assert.ok(!map.has(ids[5]))
+})
+test('API access errors never fall back to constructed tags',async()=>{
+ const api=creators({clientId:'fixture',secret:'fixture',request:async()=>new Response(null,{status:403})})
+ await assert.rejects(api.resolve(['B000000001'],'test-21'),/denied access/)
 })

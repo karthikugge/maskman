@@ -44,3 +44,6 @@ CREATE TABLE IF NOT EXISTS mm_accounts (
 CREATE INDEX IF NOT EXISTS mm_link_page ON mm_links(created DESC,id);
 CREATE INDEX IF NOT EXISTS mm_product_page ON mm_products(created DESC,id);
 CREATE INDEX IF NOT EXISTS mm_link_campaign ON mm_links(campaign);
+
+CREATE TABLE IF NOT EXISTS mm_amazon_api (link text PRIMARY KEY REFERENCES mm_links(id), verified bigint NOT NULL);
+CREATE INDEX IF NOT EXISTS mm_api_expiry ON mm_amazon_api(verified);

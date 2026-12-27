@@ -1,6 +1,6 @@
 # Partner desk
 
-This is a single-operator engine. The public [MaskMan site](https://karthikugge.github.io/maskman/) supports tagged Amazon India searches and ordinary Flipkart and Myntra searches and browser bookmarks. No commission, price, stock, approval or attribution is inferred from those links. The existing tracked shops use their own price checks.
+This is a single-operator engine. The public [MaskMan site](https://karthikugge.github.io/maskman/) supports ordinary Amazon India, Flipkart and Myntra searches and browser bookmarks. No commission, price, stock, approval or attribution is inferred from those links. The existing tracked shops use their own price checks.
 
 ## Start and operate
 
@@ -26,7 +26,7 @@ No partner or cloud account is provisioned here. For a dedicated Supabase projec
 
 A single long-running Node service behind an HTTPS reverse proxy on the same machine can serve the desk, queue and shop. Preserve the configured Host. Isolate control routes and apply owner/IP limits at the proxy. The in-process limiter is per socket address and resets on restart. For serverless hosting first separate the polling loop into a secured scheduled worker and use a shared rate limiter. GitHub Pages is static and cannot run the desk. There is no requirement to purchase hosting now.
 
-Set MASKMAN_APPROVALS to a pipe-separated list of exact network names only after approval, and MASKMAN_LINK_HOSTS to the exact pipe-separated issued tracking hostnames. These flags record operator attestation, not network verification. For Amazon India use the desk settings to confirm the registered website and public tracking ID. The public GitHub Pages tag is maintained separately in marketplace.js. Changing local settings does not update that site. CUELINKS_TOKEN is optional and server-only. For Telegram, configure TELEGRAM_BOT_TOKEN, TELEGRAM_CHANNEL (an authorized @channel) and MASKMAN_TELEGRAM_OPT_IN=yes only after consent, channel rights and distribution permissions are documented. Do not enable unattended conversion until tested with authorized credentials. See [the integration report](RESEARCH.md).
+Set MASKMAN_APPROVALS to a pipe-separated list of exact network names only after approval, and MASKMAN_LINK_HOSTS to the exact pipe-separated issued tracking hostnames. These flags record operator attestation, not network verification. For Amazon India use the desk settings to confirm the registered website and public tracking ID. Only the private desk converts Amazon affiliate links using the Creators API. Settings explains server configuration. Refresh links by submitting their originals within 24 hours. GitHub Pages does not sync with the desk. CUELINKS_TOKEN is optional and server-only. For Telegram, configure TELEGRAM_BOT_TOKEN, TELEGRAM_CHANNEL (an authorized @channel) and MASKMAN_TELEGRAM_OPT_IN=yes only after consent, channel rights and distribution permissions are documented. Do not enable unattended conversion until tested with authorized credentials. See [the integration report](RESEARCH.md).
 
 ## Performance and future publishers
 
