@@ -55,3 +55,21 @@ test('500-row batch and pagination',async()=>{
  assert.equal(new Set(rows.map(x=>x.id)).size,500)
  assert.equal((await e.dashboard(1)).links.length,50)
 })
+test('Amazon tagging, authorization and URL integrity',async()=>{
+ const tag='test-only-21'
+ const issued=urls[0]+'?tag='+tag+'&linkCode=abc'
+ assert.equal(e.readTag(issued),tag)
+ assert.throws(()=>e.readTag(issued+'&tag=other-21'))
+ assert.throws(()=>e.amazonDestination(e.identify(urls[0]),tag,issued.replace('000001','000002')))
+ assert.equal(e.amazonDestination(e.identify(urls[0]),tag,issued),issued)
+ await assert.rejects(e.batch({urls,mode:'amazon'}))
+ await e.saveAccount({tag,confirm:'yes'})
+ const results=await e.batch({urls:[...urls,urls[0]],mode:'amazon'})
+ assert.equal(results[0].destination,urls[0]+'?tag='+tag)
+ assert.ok(results[1].error&&results[2].error)
+ assert.equal(results[3].status,'Duplicate')
+ await assert.rejects(e.batch({urls,mode:'amazon',channel:'Telegram'}))
+ assert.equal((await e.dashboard(0,'B000000001')).links.length,2)
+ await e.saveAccount({tag,confirm:'no'})
+ await assert.rejects(e.batch({urls,mode:'amazon'}))
+})

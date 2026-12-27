@@ -37,3 +37,10 @@ CREATE INDEX IF NOT EXISTS mm_sales ON mm_commissions(link,state);
 CREATE TABLE IF NOT EXISTS mm_events (id text PRIMARY KEY, occurred bigint NOT NULL, action text NOT NULL, message text NOT NULL);
 CREATE INDEX IF NOT EXISTS mm_audit ON mm_events(occurred DESC);
 CREATE TABLE IF NOT EXISTS mm_callbacks (id text PRIMARY KEY, received bigint NOT NULL);
+CREATE TABLE IF NOT EXISTS mm_accounts (
+ network text PRIMARY KEY, marketplace text NOT NULL, tracking_id text NOT NULL,
+ website text NOT NULL, confirmed integer NOT NULL CHECK(confirmed IN (0,1)), updated bigint NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mm_link_page ON mm_links(created DESC,id);
+CREATE INDEX IF NOT EXISTS mm_product_page ON mm_products(created DESC,id);
+CREATE INDEX IF NOT EXISTS mm_link_campaign ON mm_links(campaign);

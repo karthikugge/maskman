@@ -47,7 +47,7 @@ async function handle(req,res){
   if(path==='/config')return send(200,{cloud})
   if(path==='/control/dashboard'&&await owner(req)){
    const page=Math.min(100000,Math.max(0,Number.parseInt(url.searchParams.get('page'))||0))
-   return send(200,await engine.dashboard(page))
+   return send(200,await engine.dashboard(page,(url.searchParams.get('find')||'').slice(0,2048)))
   }
   return send(404,{error:'Unavailable'})
  }
@@ -86,6 +86,7 @@ async function handle(req,res){
  if(!await owner(req))return send(401,{error:'Sign in again'})
  if(!limit(ip+'change',45))return send(429,{error:'Wait a minute'})
  const routes={
+  '/control/amazon':()=>engine.saveAccount(x),
   '/control/batch':()=>engine.batch(x),
   '/control/check':()=>engine.health(x.id),
   '/control/queue':async()=>{await engine.queue(x);await engine.tick()},

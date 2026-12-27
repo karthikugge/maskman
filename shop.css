@@ -132,3 +132,5 @@ footer nav{margin-bottom:14px;gap:18px}
 #marketURL{flex:1;font-size:16px}
 #marketList .row{margin:8px 0;font-size:14px;overflow-wrap:anywhere}
 @media(max-width:540px){.market{padding:12px}.marketBar,#marketBox{gap:6px}#marketBox a{padding:0 9px;font-size:13px}.market summary{padding:10px 0 2px}}
+
+#associateNotice{font-size:14px;color:#e7e7e9;margin:7px 0 4px;line-height:1.5}

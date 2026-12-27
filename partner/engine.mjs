@@ -1,12 +1,16 @@
 import '../markets.js'
 import {randomUUID} from 'node:crypto'
-import {transact} from './db.mjs'
+import {database,transact} from './db.mjs'
 export const {identify,names}=globalThis.MaskMarkets
 export const networks=['Amazon Associates','Flipkart Affiliate','Cuelinks','Admitad','vCommission','Impact','EarnKaro']
 export const channels=['Website','Telegram','WhatsApp Business','Instagram','Facebook']
 export const id=()=>randomUUID()
 export const env=process.env
-export const live=n=>networks.includes(n)&&(env.MASKMAN_APPROVALS||'').split('|').includes(n)
+const amazonName='Amazon Associates'
+const defaultAmazon=tag=>'amazon-in:'+tag
+const website='https://karthikugge.github.io/maskman/'
+let [account]=await transact(q=>q('SELECT * FROM mm_accounts WHERE network=?',[amazonName]))
+export const live=n=>n===amazonName?account?.confirmed===1:networks.includes(n)&&(env.MASKMAN_APPROVALS||'').split('|').includes(n)
 export function requireThat(ok,reason){if(!ok)throw Object.assign(Error(reason),{public:true})}
 export function field(v,max=120){
  requireThat(typeof v==='string'&&v.trim()&&v.length<=max&&!/[\u0000-\u001f]/.test(v),'Missing or invalid text field')
@@ -15,8 +19,46 @@ export function field(v,max=120){
 function date(v){const t=Date.parse(v);requireThat(t>Date.now(),'Choose a future expiry');return t}
 function cents(v){const amount=Math.round(Number(v)*100);requireThat(v!==''&&v!=null&&Number.isFinite(amount)&&amount>=0&&amount<2147483647,'Invalid amount');return amount}
 export const log=(q,a,m)=>q('INSERT INTO mm_events VALUES(?,?,?,?)',[id(),Date.now(),a,m])
+export function readTag(input){
+ const value=field(input,4096)
+ let tag=value
+ if(value.startsWith('https://')){
+  const u=new URL(value)
+  requireThat(['www.amazon.in','amazon.in'].includes(u.hostname)&&!u.username&&!u.password&&!u.port&&u.searchParams.getAll('tag').length===1,'Paste a full Amazon.in SiteStripe link containing one tracking tag')
+  tag=u.searchParams.get('tag')
+ }
+ requireThat(/^[a-z0-9][a-z0-9-]{0,80}-21$/i.test(tag||''),'Enter the public Amazon.in tracking ID ending in -21. Do not enter credentials.')
+ return tag
+}
+export async function saveAccount(x){
+ const tag=readTag(x.tag),confirmed=x.confirm==='yes'?1:0
+ await transact(async q=>{
+  const [old]=await q('SELECT * FROM mm_accounts WHERE network=?',[amazonName])
+  await q('INSERT INTO mm_accounts VALUES(?,?,?,?,?,?) ON CONFLICT(network) DO UPDATE SET tracking_id=excluded.tracking_id,confirmed=excluded.confirmed,updated=excluded.updated',[amazonName,'Amazon.in',tag,website,confirmed,Date.now()])
+  if(!confirmed||old?.tracking_id!==tag){
+   await q('UPDATE mm_campaigns SET enabled=0 WHERE network=?',[amazonName])
+   await q("UPDATE mm_jobs SET state='cancelled' WHERE state IN ('published','waiting','ready') AND link IN (SELECT l.id FROM mm_links l JOIN mm_campaigns c ON c.id=l.campaign WHERE c.network=?)",[amazonName])
+  }
+  if(confirmed){
+   // Reserved, non-ranking campaign. INR fees are learned only from Amazon statements.
+   await q("INSERT INTO mm_campaigns VALUES(?,?,?,?,?,0,?,1,'Website') ON CONFLICT(id) DO UPDATE SET enabled=1",[defaultAmazon(tag),'Amazon',amazonName,'Amazon.in · website','*',Date.UTC(9999,11,31)])
+  }
+  await log(q,'Amazon account',confirmed?'Website eligibility confirmed by owner':'Saved inactive')
+ })
+ ;[account]=await transact(q=>q('SELECT * FROM mm_accounts WHERE network=?',[amazonName]))
+}
+export function amazonDestination(item,tag,manual){
+ requireThat(item.merchant==='Amazon'&&tag&&readTag(tag)===tag,'Amazon India account required')
+ const canonical='https://www.amazon.in/dp/'+item.id.toUpperCase()+'?tag='+encodeURIComponent(tag)
+ if(!manual)return canonical
+ const u=new URL(manual)
+ requireThat(readTag(manual)===tag,'Amazon tracking ID mismatch')
+ u.searchParams.delete('tag')
+ requireThat(identify(u.href).key===item.key,'SiteStripe product does not match this ASIN')
+ return manual
+}
 export function eligible(campaigns,item,channel){
- return campaigns.filter(c=>live(c.network)&&c.enabled&&c.merchant===item.merchant&&c.channel===channel&&Number(c.expires)>Date.now()&&(c.category==='*'||c.category===item.category))
+ return campaigns.filter(c=>!c.id.startsWith('amazon-in:')&&live(c.network)&&c.enabled&&c.merchant===item.merchant&&c.channel===channel&&Number(c.expires)>Date.now()&&(c.category==='*'||c.category===item.category))
  .sort((a,b)=>b.rate-a.rate||a.id.localeCompare(b.id))
 }
 export async function campaign(x){
@@ -63,11 +105,14 @@ function approvedDestination(url,network){
  const u=new URL(url)
  const hosts=(env.MASKMAN_LINK_HOSTS||'').split('|')
  requireThat(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&hosts.includes(u.hostname),'Authorize this tracking domain on the server first')
- if(network==='Amazon Associates')requireThat(['www.amazon.in','amazon.in'].includes(u.hostname)&&u.searchParams.get('tag')===env.AMAZON_TAG&&env.AMAZON_TAG,'Amazon tag mismatch')
  return url
 }
 async function destination(item,c,manual){
  if(!c)return item.url
+ if(c.network===amazonName){
+  requireThat(live(amazonName)&&c.channel==='Website','Amazon website authorization required')
+  return amazonDestination(item,account.tracking_id,manual)
+ }
  if(manual)return approvedDestination(field(manual,4096),c.network)
  if(c.network==='Cuelinks'&&env.CUELINKS_TOKEN){
   const response=await fetch('https://developers.cuelinks.com/pub_api/v3/links/convert',{method:'POST',headers:{Authorization:'Token '+env.CUELINKS_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({url:item.url}),redirect:'error',signal:AbortSignal.timeout(10000)})
@@ -77,23 +122,45 @@ async function destination(item,c,manual){
  }
  requireThat(false,'Paste the exact link issued by the approved partner')
 }
+async function insertMany(q,urls,category,channel,affiliate){
+ const results=[],unique=new Map()
+ const camp=affiliate?defaultAmazon(account?.tracking_id):'ordinary'
+ if(affiliate){
+  const [enabled]=await q('SELECT enabled FROM mm_campaigns WHERE id=?',[camp])
+  requireThat(channel==='Website'&&live(amazonName)&&enabled?.enabled===1,'Enable Amazon.in website links in Settings')
+ }
+ for(const url of urls){
+  try{
+   const item=clean({url,category})
+   const destination=affiliate?amazonDestination(item,account.tracking_id):item.url
+   const duplicate=unique.has(item.key)
+   if(!duplicate)unique.set(item.key,{...item,uid:id(),destination})
+   results.push({key:item.key,duplicate})
+  }catch{results.push({status:affiliate?'Paste an untagged Amazon.in product URL':'Invalid or tagged product URL',error:true})}
+ }
+ const rows=[...unique.values()],outputs=new Map(),now=Date.now()
+ if(rows.length){
+  const placeholders=rows.map(()=>'(?,?,?,?,?,?,?)').join(',')
+  const fields=rows.flatMap(p=>[p.key,p.merchant,p.url,p.title,p.category,'unknown',now])
+  await q('INSERT INTO mm_products(id,merchant,url,title,category,stock,created) VALUES '+placeholders+' ON CONFLICT(id) DO NOTHING',fields)
+  await q('INSERT INTO mm_links(id,product,campaign,destination,created,health,channel) VALUES '+rows.map(()=>'(?,?,?,?,?,?,?)').join(',')+' ON CONFLICT(product,campaign,channel) DO NOTHING',rows.flatMap(p=>[p.uid,p.key,camp,p.destination,now,'unchecked',channel]))
+  const list=await q('SELECT product,id,destination FROM mm_links WHERE campaign=? AND channel=? AND product IN ('+rows.map(()=>'?').join(',')+')',[camp,channel,...unique.keys()])
+  for(const row of list)outputs.set(row.product,row)
+ }
+ await log(q,'Link batch',results.length+' rows · '+results.filter(r=>r.error).length+' failed')
+ return results.map(r=>{
+  if(r.error)return r
+  const row=outputs.get(r.key)
+  return {id:row.id,destination:row.destination,status:r.duplicate||row.id!==unique.get(r.key).uid?'Duplicate':affiliate?amazonName:'Ordinary'}
+ })
+}
 export async function batch({urls,channel='Website',mode='ordinary',manual,category}){
  requireThat(Array.isArray(urls)&&urls.length&&urls.length<=500&&channels.includes(channel),'Supply 1–500 URLs and a channel')
  requireThat(!manual||(urls.length===1&&mode!=='ordinary'&&mode!=='auto'),'Choose one campaign and one URL for manual links')
- if(mode==='ordinary')return transact(async q=>{
-  const results=[]
-  for(const url of urls){
-   let item
-   try{item=clean({url,category})}catch{results.push({status:'Invalid or tagged product URL',error:true});continue}
-   const uid=id(),now=Date.now()
-   await q("INSERT INTO mm_products(id,merchant,url,title,category,stock,created) VALUES(?,?,?,?,?,'unknown',?) ON CONFLICT(id) DO NOTHING",[item.key,item.merchant,item.url,item.title,item.category,now])
-   const [inserted]=await q("INSERT INTO mm_links VALUES(?,?,'ordinary',?,?,'unchecked',?) ON CONFLICT(product,campaign,channel) DO NOTHING RETURNING id,destination",[uid,item.key,item.url,now,channel])
-   const row=inserted||(await q("SELECT id,destination FROM mm_links WHERE product=? AND campaign='ordinary' AND channel=?",[item.key,channel]))[0]
-   results.push({...row,status:inserted?'Ordinary':'Duplicate'})
-  }
-  await log(q,'Link batch',results.length+' rows · '+results.filter(r=>r.error).length+' failed')
-  return results
- })
+ if(mode==='ordinary'||mode==='amazon'){
+  requireThat(!manual,'Use a specific partner campaign for manual links')
+  return transact(q=>insertMany(q,urls,category,channel,mode==='amazon'))
+ }
  const campaigns=await transact(q=>q('SELECT * FROM mm_campaigns'))
  const results=[]
  for(const url of urls){
@@ -107,6 +174,7 @@ export async function batch({urls,channel='Website',mode='ordinary',manual,categ
    const key=c?.id||'ordinary'
    const find=async q=>(await q('SELECT id,destination,health FROM mm_links WHERE product=? AND campaign=? AND channel=?',[item.key,key,channel]))[0]
    const known=await transact(find)
+   if(known&&c?.network===amazonName)requireThat(new URL(known.destination).searchParams.get('tag')===account.tracking_id,'Tracking ID changed. Create a new campaign.')
    if(known){results.push({...known,status:'Duplicate'});continue}
    const output=await destination(item,c,manual)
    const result=await transact(async q=>{
@@ -126,6 +194,7 @@ export async function batch({urls,channel='Website',mode='ordinary',manual,categ
 const joinLinks=' FROM mm_links l JOIN mm_products p ON p.id=l.product LEFT JOIN mm_campaigns c ON l.campaign=c.id '
 const projection='l.*,p.title,p.merchant,p.category,p.stock,p.price,p.prior,p.expires AS expiry,c.network,c.expires AS deadline,c.enabled,c.label,c.rate'
 export function active(item){
+ if(item?.network===amazonName&&new URL(item.destination).searchParams.get('tag')!==account?.tracking_id)return false
  if(!item||item.health==='broken'||item.stock==='sold out'||(item.expiry&&Number(item.expiry)<=Date.now()))return false
  return item.campaign==='ordinary'||(item.enabled===1&&live(item.network)&&Number(item.deadline)>Date.now())
 }
@@ -214,9 +283,14 @@ export async function reconcile(q,rows){
   await log(q,'Commission '+row.state,ref+' · '+(prior?.amount??0)+' → '+amount+' paise')
  }
 }
-export async function dashboard(page){
+export async function dashboard(page,lookup=''){
  return transact(async q=>{
-  const links=await q('SELECT '+projection+joinLinks+'ORDER BY l.created DESC, l.id LIMIT 50 OFFSET ?',[page*50])
+  const term=lookup.trim()
+  let key=term
+  if(term.startsWith('https://')){try{key=identify(term).key}catch{}}
+  const ids=[key,...names.map(m=>m+'-'+key.toUpperCase())]
+  const links=term?await q('SELECT '+projection+joinLinks+'WHERE l.id=? OR l.product IN (?,?,?,?) ORDER BY l.created DESC LIMIT 50',[term,...ids]):
+   await q('SELECT '+projection+joinLinks.replace('mm_links l','(SELECT * FROM mm_links ORDER BY created DESC,id LIMIT 50 OFFSET ?) l')+'ORDER BY l.created DESC,l.id',[page*50])
   const stats=await q(`WITH clicks AS (SELECT link,COUNT(*) AS clicks FROM mm_clicks GROUP BY link),
    sales AS (SELECT link,COUNT(CASE WHEN state IN ('approved','paid') THEN 1 END) AS sales,
    SUM(CASE WHEN state='paid' THEN amount ELSE 0 END) AS paid,
@@ -226,7 +300,7 @@ export async function dashboard(page){
    SUM(CASE WHEN state='estimated' THEN amount ELSE 0 END) AS estimated FROM mm_commissions GROUP BY link)
    SELECT p.title,p.merchant,l.channel,c.label,cl.clicks,s.sales,s.paid,s.approved,s.pending,s.rejected,s.estimated
    `+joinLinks+'LEFT JOIN clicks cl ON cl.link=l.id LEFT JOIN sales s ON s.link=l.id WHERE cl.clicks IS NOT NULL OR s.sales IS NOT NULL')
-  return {networks:networks.map(name=>({name,approved:live(name)})),channels,links:links.map(p=>({...p,active:active(p)})),stats,
+  return {database,amazon:{tag:account?.tracking_id||"",website,confirmed:live(amazonName)},networks:networks.map(name=>({name,approved:live(name)})),channels,links:links.map(p=>({...p,active:active(p)})),stats,
    campaigns:await q('SELECT * FROM mm_campaigns ORDER BY expires DESC LIMIT 500'),
    products:await q('SELECT * FROM mm_products ORDER BY created DESC,id LIMIT 50 OFFSET ?',[page*50]),
    jobs:await q('SELECT * FROM mm_jobs ORDER BY scheduled DESC LIMIT 100'),
