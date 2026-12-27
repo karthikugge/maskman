@@ -2,7 +2,7 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MaskMan · India price tracker</title>
-<link rel="icon" href="maskmannn.png"><link rel="stylesheet" href="shop.css">
+<link rel="icon" href="maskmannn.png"><link rel="stylesheet" href="shop.css?v=market">
 </head><body>
 <header><a href="https://karthikugge.github.io/trimlune/#maskman">← Portfolio</a><strong><img src="maskmannn.png" alt="">MaskMan</strong><button id="saved" aria-pressed="false">♡ Saved (0)</button></header>
 <main>
@@ -18,6 +18,13 @@
 <select id="sort" aria-label="Sort results"><option value="default">Featured</option><option value="low">Lowest price</option><option value="high">Highest price</option><option value="discount">Biggest discount</option><option value="save">Most ₹ saved</option></select><button id="smart">✦ AI search</button>
 </div>
 <div id="message" role="status">Try “wireless earphones under ₹2000”. AI uses the product index. Browser search downloads MiniLM on first use.</div>
+<section class="market" aria-label="Marketplace search">
+<div class="marketBar"><strong>Search other stores</strong><div id="marketBox"></div></div>
+<details><summary>Bookmark a product link<span id="marketTotal"></span></summary>
+<p>Enter a search above to open it on these stores. Prices and stock are available on each store. These are ordinary links without commissions or price alerts.</p>
+<form id="marketForm" class="row"><input id="marketURL" type="url" required aria-label="Marketplace product URL" placeholder="Paste full product URL"><button>Bookmark</button></form>
+<p id="marketNotice" role="status"></p><div id="marketList"></div>
+</details></section>
 <button id="allItems" hidden>← All products</button><div class="tools"><div id="categories" role="group" aria-label="Store"></div><details><summary>＋ Track a link</summary>
 <p>Paste a boAt, Noise or Portronics product URL. Include the variant in the link or we’ll follow the first available option. Links are checked while this page is open.</p>
 <form id="linkForm" class="row"><input type="url" required id="productUrl" aria-label="Product URL" placeholder="https://…/products/…"><button>Track item</button></form><p id="linkStatus" role="status"></p></details>
@@ -31,4 +38,4 @@
 <dialog id="history" aria-labelledby="detailTitle"><form method="dialog"><button autofocus>Close</button></form><div id="detail"></div></dialog>
 <div id="tray" hidden><span id="status" role="status"></span><button id="clear">Clear</button><button id="compare">Compare</button></div>
 <dialog id="versus" aria-labelledby="heading"><div class="row"><h2 id="heading">Compare deals</h2><form method="dialog"><button autofocus>Close</button></form></div><p>Prices in rupees · Check store for stock</p><div id="comparison"></div></dialog>
-<script src="feeds.js"></script><script src="shop.js?v=2"></script><script src="links.js"></script></body></html>
+<script src="feeds.js"></script><script src="shop.js?v=2"></script><script src="links.js"></script><script src="markets.js"></script><script src="marketplace.js"></script></body></html>

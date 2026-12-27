@@ -1,0 +1,22 @@
+{
+  "name": "maskman-partner",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && esbuild dashboard.tsx --bundle --minify --outfile=dist/app.js",
+    "start": "node server.mjs",
+    "test": "node --test tests.mjs http.test.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.25.12",
+    "typescript": "^5.9.3"
+  }
+}

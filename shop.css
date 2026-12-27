@@ -121,3 +121,14 @@ footer nav{margin-bottom:14px;gap:18px}
  #categories button{padding:8px 10px}
 }
 @media(prefers-reduced-motion:reduce){.art img{transition:none}}
+.market{border:var(--border);padding:12px 18px;margin-top:14px;border-radius:18px;background:#121214}
+.marketBar,#marketBox{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.marketBar{justify-content:space-between}
+.market strong{font-size:16px;letter-spacing:-.025em}
+.market details{border:0;padding:0;margin:0}
+.market summary{font-size:13px;color:#c8c8ce;padding:6px 0}
+#marketBox a{display:inline-flex;align-items:center;min-height:44px;font-size:14px;text-decoration:none;padding:0 14px;border-radius:24px;background:#28282b}
+#marketBox a:hover{background:white;color:black}
+#marketURL{flex:1;font-size:16px}
+#marketList .row{margin:8px 0;font-size:14px;overflow-wrap:anywhere}
+@media(max-width:540px){.market{padding:12px}.marketBar,#marketBox{gap:6px}#marketBox a{padding:0 9px;font-size:13px}.market summary{padding:10px 0 2px}}
