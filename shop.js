@@ -9,7 +9,44 @@ function persist(){
  try{localStorage.setItem(key,JSON.stringify(state))}catch{$('storage').textContent='Cannot save changes. Session only.'}
 }
 let feeds={},shared={},data=[],category='All',only=false,chosen=new Set(),rank=null,job=0,worker
+if(location.hostname==='127.0.0.1'||location.hostname==='localhost'){
+ for(const a of document.querySelectorAll('footer nav a'))a.href='https://karthikugge.github.io/maskman/'+a.getAttribute('href')
+}
 const direct=new Map()
+const hosted=location.hostname==='karthikugge.github.io'
+let useAPI=false,vectors={}
+async function json(url,timeout=12000){
+ const response=await fetch(url,{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(timeout)})
+ if(!response.ok)throw Error('Unavailable')
+ return response.json()
+}
+function snapshotState(s){
+ if(!s?.feeds||!s.history)throw Error('Invalid snapshot')
+ feeds=s.feeds; shared=s.history; vectors=s.vectors||{}
+}
+async function checkPrices(){
+ if(!hosted&&location.protocol!=='file:'){
+  try{
+   const snapshot=await json('api/tracker/prices',22000)
+   snapshotState(snapshot)
+   useAPI=snapshot.checked?.length===stores.length
+   if(useAPI){
+    for(const f of Object.values(feeds))f.live=true
+    return
+   }
+  }catch{useAPI=false}
+ }else if(hosted){
+  // Scheduled commits can reach GitHub before the Pages build.
+  try{
+   const latest=await json('https://raw.githubusercontent.com/karthikugge/maskman/main/prices.json',5000)
+   snapshotState(latest)
+  }catch{}
+ }
+ for(const f of Object.values(feeds))f.live=false
+ for(const result of await pollStores()){
+  if(result.status==='fulfilled')feeds[result.value.store]={...result.value,live:true}
+ }
+}
 const cats=['All',...stores.map(s=>s[0])]
 const discount=p=>Math.round(100*(p.mrp-p.price)/p.mrp)
 const reached=p=>p.live&&p.price<=state.targets[p.id]
@@ -33,11 +70,7 @@ async function refresh(){
  $('sync').classList.remove('fresh')
  $('refresh').disabled=true
  $('sync').textContent='Checking prices…'
- const results=await pollStores()
- for(const f of Object.values(feeds))f.live=false
- for(const r of results){
-  if(r.status==='fulfilled')feeds[r.value.store]={...r.value,live:true}
- }
+ await checkPrices()
  direct.clear()
  const outside=Object.values(state.saved).filter(p=>!feeds[p.store]?.items.some(item=>item.id===p.id))
  for(let i=0;i<outside.length;i+=3){
@@ -56,20 +89,8 @@ async function refresh(){
  $('refresh').disabled=false
 }
 async function init(){
- try{
-  const snapshot=await (await fetch('prices.json',{cache:'no-store',signal:AbortSignal.timeout(6000)})).json()
-  feeds=snapshot.feeds;shared=snapshot.history
- }catch{}
+ try{snapshotState(await json('prices.json',5000))}catch{}
  combine()
- // Bot commits may not trigger a Pages rebuild. Read only numerical history from the latest snapshot.
- if(location.hostname==='karthikugge.github.io'){
-  fetch('https://raw.githubusercontent.com/karthikugge/trimlune/main/maskman/prices.json',{credentials:'omit',signal:AbortSignal.timeout(10000)})
-   .then(r=>r.json()).then(snapshot=>{
-    for(const [id,points] of Object.entries(snapshot.history)){
-     if(Array.isArray(points)&&points.every(pair=>Array.isArray(pair)&&pair.length===2&&pair.every(Number.isFinite)))shared[id]=points
-    }
-   }).catch(()=>{})
- }
  await refresh()
  setInterval(()=>{if(!document.hidden)refresh()},15*60*1000)
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Object.values(feeds).some(f=>Date.now()-f.time>900000))refresh()})
@@ -116,7 +137,8 @@ $('categories').innerHTML=cats.map(c=>`<button>${c}</button>`).join('')
 $('categories').onclick=e=>{if(e.target.matches('button')){category=e.target.textContent;render()}}
 $('saved').onclick=()=>{const next=!only;reset();only=next;render();$('categories').scrollIntoView()}
 $('search').oninput=()=>{cancelAI();render()}
-$('budget').oninput=$('sort').onchange=render
+$('budget').oninput=()=>{if(rank||$('smart').disabled)cancelAI();render()}
+$('sort').onchange=render
 $('reset').onclick=reset
 $('allItems').onclick=reset
 $('refresh').onclick=refresh
@@ -173,7 +195,7 @@ const hint=$('message').textContent
 function cancelAI(){
  job++;rank=null;$('message').textContent=hint;$('smart').disabled=false
 }
-function searchAI(query,exclude){
+async function searchAI(query,exclude){
  const limit=query.match(/(?:under|below|less than|up to|within|max)\s*(?:₹|rs\.?|inr)?\s*([0-9,]+(?:\.\d+)?)\s*(k)?\b/i)
  if(limit){
   $('budget').value=Number(limit[1].replaceAll(',',''))*(limit[2]?1000:1)
@@ -182,7 +204,9 @@ function searchAI(query,exclude){
  if(!query||!data.length){$('message').textContent='Enter a product or use case once listings load.';return}
  if(limit)$('search').value=query
  const request=++job
- const source=data.filter(p=>!p.missing&&p.id!==exclude)
+ const cap=$('budget').value===''?Infinity:Number($('budget').value)
+ const source=data.filter(p=>!p.missing&&p.id!==exclude&&(!only||state.saved[p.id]))
+ if(!source.length){rank=new Map();$('message').textContent='No products match these filters.';$('smart').disabled=false;render();return}
  $('sort').value='default'
  $('smart').disabled=true
  $('message').textContent='Starting AI search…'
@@ -193,20 +217,35 @@ function searchAI(query,exclude){
   $('smart').disabled=false
   worker?.terminate();worker=null
  }
+ function finish(matches,mode){
+  if(request!==job)return
+  rank=matches
+  $('smart').disabled=false
+  $('message').textContent=(exclude?'Similar to '+query.split(' · ')[0]:'AI matches for “'+query+'”')+' · '+mode+' · Verify specifications with the store.'
+  render()
+ }
+ if(useAPI&&!source.some(p=>direct.has(p.id))){
+  try{
+   const params=new URLSearchParams({q:query})
+   if(Number.isFinite(cap))params.set('budget',cap)
+   if(exclude)params.set('exclude',exclude)
+   const result=await json('api/tracker/search?'+params,18000)
+   finish(new Map(result.items.map(p=>[p.id,p.score])),'Server search')
+   return
+  }catch{if(request!==job)return}
+ }
  try{
-  worker??=new Worker('ai.js',{type:'module'})
+  worker??=new Worker('ai.js?v=2',{type:'module'})
   worker.onerror=failed
   worker.onmessage=({data:r})=>{
    if(request!==job||r.request!==request)return
    if(r.error)return failed()
    if(r.message){$('message').textContent=r.message;return}
-   const best=Math.max(...r.scores)
-   rank=new Map(source.map((p,i)=>[p.id,r.scores[i]]).filter(([,score])=>score>=Math.max(0.18,best-0.19)).sort((a,b)=>b[1]-a[1]))
-   $('smart').disabled=false
-   $('message').textContent=(exclude?'Similar to '+query.split(' · ')[0]:'AI matches for “'+query+'”')+' · Based on listing descriptions. Verify specifications with the store.'
-   render()
+   const best=Math.max(...r.scores.filter((_,i)=>source[i].price<=cap))
+   const matches=new Map(source.map((p,i)=>[p.id,r.scores[i]]).filter(([,score])=>score>=Math.max(0.18,best-0.19)))
+   finish(matches,r.indexed?'MiniLM · '+r.indexed+' pre-indexed listings':'MiniLM on device')
   }
-  worker.postMessage({request,query,docs:source.map(docs)})
+  worker.postMessage({request,query,docs:source.map(docs),vectors})
  }catch{failed()}
 }
 $('smart').onclick=()=>searchAI($('search').value.trim())

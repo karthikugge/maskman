@@ -99,7 +99,7 @@ def matches(q: str = Query(min_length=1, max_length=512),
 
 
 # Serve only the public shopping files, never the repository or its configuration.
-PUBLIC = {"index.html","ai.js","storefront.js","shop.js","feeds.js","links.js","shop.css",
+PUBLIC = {"index.html","ai.js","shop.js","feeds.js","links.js","shop.css",
           "maskmannn.png","prices.json","fonts/InterVariable.woff2","fonts/GeistMono-latin.woff2"}
 
 
